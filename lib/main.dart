@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:go_router/go_router.dart';
 
 import 'firebase_options.dart';
 import 'data/stores.dart';
@@ -14,19 +15,15 @@ Future<void> main() async {
 
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
-  // Reset in-memory stores whenever the signed-in user changes, and seed
-  // the profile name from the Firebase display name.
+  // Bind each store to the signed-in user.
   String? lastUid;
   void syncStores(User? user) {
     if (user?.uid == lastUid) return;
 
     lastUid = user?.uid;
-    
-debugPrint('Firebase user UID: ${user?.uid}');
-
     sessionStore.bind(user?.uid);
     bindUserData(user?.uid);
-    profileStore.reset(name: user?.displayName);
+    profileStore.bind(user?.uid, authName: user?.displayName);
   }
 
   syncStores(FirebaseAuth.instance.currentUser);
@@ -36,13 +33,15 @@ debugPrint('Firebase user UID: ${user?.uid}');
 }
 
 class BjjFitnessApp extends StatelessWidget {
-  const BjjFitnessApp({super.key});
+  const BjjFitnessApp({super.key, this.router});
+
+  final GoRouter? router;
 
   @override
   Widget build(BuildContext context) => MaterialApp.router(
     title: 'BJJ Fitness',
     debugShowCheckedModeBanner: false,
     theme: buildTheme(),
-    routerConfig: appRouter,
+    routerConfig: router ?? appRouter,
   );
 }
