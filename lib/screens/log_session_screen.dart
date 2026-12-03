@@ -4,17 +4,27 @@ import 'package:go_router/go_router.dart';
 import '../models/training_session.dart';
 import '../session_store.dart';
 import '../theme.dart';
+import '../widgets/form_helpers.dart';
 
 /// Logs a new session, or edits one when [session] is provided.
 class LogSessionScreen extends StatefulWidget {
   final TrainingSession? session;
-  const LogSessionScreen({super.key, this.session});
+  final SessionStore? store;
+  final String? initialType;
+  const LogSessionScreen({
+    super.key,
+    this.session,
+    this.store,
+    this.initialType,
+  });
   @override
   State<LogSessionScreen> createState() => _LogSessionScreenState();
 }
 
 class _LogSessionScreenState extends State<LogSessionScreen> {
   final _form = GlobalKey<FormState>();
+  SessionStore get _store => widget.store ?? sessionStore;
+  late final Object _account;
   late String type;
   late DateTime date;
   late TimeOfDay time;
@@ -28,8 +38,12 @@ class _LogSessionScreenState extends State<LogSessionScreen> {
   @override
   void initState() {
     super.initState();
+    _account = _store.account;
     final s = widget.session;
-    type = s?.type ?? sessionTypes.first;
+    final requestedType = s?.type ?? widget.initialType;
+    type = sessionTypes.contains(requestedType)
+        ? requestedType!
+        : sessionTypes.first;
     date = s?.date ?? DateTime.now();
     time = TimeOfDay.fromDateTime(s?.date ?? DateTime.now());
     duration = TextEditingController(text: (s?.hours ?? 1.5).toString());
@@ -54,15 +68,16 @@ class _LogSessionScreenState extends State<LogSessionScreen> {
       firstDate: DateTime(2020),
       lastDate: DateTime.now().add(const Duration(days: 1)),
     );
-    if (d != null) setState(() => date = d);
+    if (d != null && mounted) setState(() => date = d);
   }
 
   Future<void> _pickTime() async {
     final t = await showTimePicker(context: context, initialTime: time);
-    if (t != null) setState(() => time = t);
+    if (t != null && mounted) setState(() => time = t);
   }
 
   void _save() {
+    if (!isCurrentFormAccount(context, _account, _store.account)) return;
     if (!_form.currentState!.validate()) return;
     final when = DateTime(
       date.year,
@@ -73,7 +88,7 @@ class _LogSessionScreenState extends State<LogSessionScreen> {
     );
     final base = widget.session;
     final s = TrainingSession(
-      id: base?.id ?? sessionStore.newId(),
+      id: base?.id ?? _store.newId(),
       type: type,
       date: when,
       hours: double.parse(duration.text),
@@ -81,8 +96,7 @@ class _LogSessionScreenState extends State<LogSessionScreen> {
       techniques: techniques.text.trim(),
       notes: notes.text.trim(),
     );
-    // TODO: also write to Cloud Firestore: users/{uid}/sessions
-    editing ? sessionStore.update(s) : sessionStore.add(s);
+    editing ? _store.update(s) : _store.add(s);
     context.pop();
   }
 
@@ -104,8 +118,10 @@ class _LogSessionScreenState extends State<LogSessionScreen> {
         ],
       ),
     );
-    if (ok == true && mounted) {
-      sessionStore.delete(widget.session!.id);
+    if (ok == true &&
+        mounted &&
+        isCurrentFormAccount(context, _account, _store.account)) {
+      _store.delete(widget.session!.id);
       context.pop();
     }
   }
@@ -157,13 +173,23 @@ class _LogSessionScreenState extends State<LogSessionScreen> {
             decoration: const InputDecoration(labelText: 'Duration (hours)'),
             validator: (v) {
               final n = double.tryParse(v ?? '');
-              return (n == null || n <= 0) ? 'Enter a number above 0' : null;
+              return (n == null || !n.isFinite || n <= 0)
+                  ? 'Enter a finite number above 0'
+                  : null;
             },
           ),
           TextFormField(
             controller: rounds,
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(labelText: 'Sparring rounds'),
+            validator: (value) {
+              final text = value?.trim() ?? '';
+              if (text.isEmpty) return null;
+              final n = int.tryParse(text);
+              return n == null || n < 0
+                  ? 'Enter a whole number of 0 or more'
+                  : null;
+            },
           ),
           TextFormField(
             controller: techniques,
