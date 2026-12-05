@@ -10,16 +10,21 @@ import 'models/training_session.dart';
 /// add / update / delete; changes appear immediately through the
 /// Firestore snapshot listener (it fires locally before the server confirms).
 class SessionStore extends ChangeNotifier {
+  SessionStore({this._firestore});
+
+  final FirebaseFirestore? _firestore;
   List<TrainingSession> _sessions = [];
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _sub;
+  StreamSubscription<List<TrainingSession>>? _sub;
   String? _uid;
+  Object _account = Object();
+  Object get account => _account;
 
   bool loading = false;
   String? error;
 
   CollectionReference<Map<String, dynamic>>? get _col => _uid == null
       ? null
-      : FirebaseFirestore.instance
+      : (_firestore ?? FirebaseFirestore.instance)
             .collection('users')
             .doc(_uid)
             .collection('sessions');
@@ -30,6 +35,7 @@ class SessionStore extends ChangeNotifier {
     _sub?.cancel();
     _sub = null;
     _uid = uid;
+    _account = Object();
     _sessions = [];
     error = null;
 
@@ -41,37 +47,50 @@ class SessionStore extends ChangeNotifier {
 
     loading = true;
     notifyListeners();
-    _sub = _col!.snapshots().listen(
-      (snap) {
-        _sessions = [
-          for (final d in snap.docs) TrainingSession.fromMap(d.id, d.data()),
-        ];
-        loading = false;
-        error = null;
-        notifyListeners();
-      },
-      onError: (Object e) {
-        debugPrint('Session sync failed: $e');
-        loading = false;
-        error = 'Could not load sessions. Check your connection.';
-        notifyListeners();
-      },
-    );
+    final account = _account;
+    _sub = _col!
+        .snapshots()
+        .map(
+          (snap) => [
+            for (final d in snap.docs) TrainingSession.fromMap(d.id, d.data()),
+          ],
+        )
+        .listen(
+          (sessions) {
+            if (account != _account) return;
+            _sessions = sessions;
+            loading = false;
+            error = null;
+            notifyListeners();
+          },
+          onError: (Object e) {
+            if (account != _account) return;
+            debugPrint('Session sync failed: $e');
+            loading = false;
+            error = 'Could not load sessions. Check your connection.';
+            notifyListeners();
+          },
+        );
   }
 
   /// Newest first.
   List<TrainingSession> get sessions =>
       [..._sessions]..sort((a, b) => b.date.compareTo(a.date));
 
-  /// Sessions since Monday of the current week, newest first.
-  List<TrainingSession> get thisWeek {
-    final now = DateTime.now();
+  /// Sessions in the local Monday–Sunday week, newest first.
+  List<TrainingSession> get thisWeek => sessionsForWeek(DateTime.now());
+
+  List<TrainingSession> sessionsForWeek(DateTime date) {
+    final local = date.toLocal();
     final monday = DateTime(
-      now.year,
-      now.month,
-      now.day,
-    ).subtract(Duration(days: now.weekday - 1));
-    return sessions.where((s) => !s.date.isBefore(monday)).toList();
+      local.year,
+      local.month,
+      local.day - local.weekday + 1,
+    );
+    final nextMonday = DateTime(monday.year, monday.month, monday.day + 7);
+    return sessions
+        .where((s) => !s.date.isBefore(monday) && s.date.isBefore(nextMonday))
+        .toList();
   }
 
   String newId() =>
@@ -87,7 +106,9 @@ class SessionStore extends ChangeNotifier {
   void delete(String id) => _write(() => _col?.doc(id).delete());
 
   void _write(Future<void>? Function() op) {
+    final account = _account;
     op()?.catchError((Object e) {
+      if (account != _account) return;
       debugPrint('Session write failed: $e');
       error = 'Could not save your changes.';
       notifyListeners();
